@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="frame"><rect x="72" y="72" width="296" height="256" rx="28"/></clipPath>
+    <!-- 돋보기·플러스 자리만 지우는 틈 -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="336" cy="336" r="84" fill="#000" stroke="#000" stroke-width="64"/>
+      <path d="M118 410H214M166 362V458" stroke="#000" stroke-width="64" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="#1b2a6b"/>
+  <g mask="url(#gap)">
+    <rect x="72" y="72" width="296" height="256" rx="28" fill="none" stroke="#fff" stroke-width="28"/>
+    <g clip-path="url(#frame)" fill="#fff">
+      <circle cx="152" cy="148" r="30"/>
+      <path d="M60 340 L168 222 L228 282 L292 214 L380 312 L380 340 Z"/>
+    </g>
+  </g>
+  <circle cx="336" cy="336" r="84" fill="none" stroke="#fff" stroke-width="32"/>
+  <line x1="398" y1="398" x2="436" y2="436" stroke="#fff" stroke-width="40" stroke-linecap="round"/>
+  <path d="M118 410H214M166 362V458" stroke="#ffb020" stroke-width="32" stroke-linecap="round"/>
+</svg>

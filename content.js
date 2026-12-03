@@ -1,0 +1,253 @@
+// 더블클릭 이미지 확대 v1.0.0
+// - 이미지 더블클릭 → 누른 부분을 중심으로 그 자리에서 확대
+//   (X·Bluesky·Tumblr는 사진 보기 화면에서만)
+// - 다시 더블클릭 / ESC → 원래대로
+// - 더 확대/축소: 휠, ↑/↓
+// - 손 모양으로 끌어서 상하좌우 이동
+// - 확대 중에는 ←/→ 로 사진이 넘어가지 않음
+//
+// 보안 메모
+// - 권한(permissions)을 하나도 쓰지 않음. 저장·전송하는 데이터 없음.
+// - 페이지의 글자를 HTML로 끼워 넣지 않음(innerHTML 미사용).
+// - 이미지 주소는 http/https/blob/file/data:image 만 허용.
+// - 사람이 실제로 한 클릭(isTrusted)에만 반응 → 페이지가 가짜 클릭으로 조작 못 함.
+// - 확대 화면은 닫힌 Shadow DOM 안에 만들어서 페이지 CSS·스크립트의 간섭을 막음.
+(() => {
+  'use strict';
+  if (window.__dblZoomLoaded) return;
+  window.__dblZoomLoaded = true;
+
+  const FIRST_ZOOM = 2.5;   // 처음 더블클릭했을 때 배율
+  const STEP = 1.2;         // 휠/화살표 한 번에 바뀌는 배율
+  const MAX = 20;           // 최대 배율
+  const MIN_SIZE = 20;      // 이보다 작은 이미지(아이콘 등)는 무시
+
+  let state = null; // 확대 중일 때만 값이 있음
+
+  // ---------- 이미지 찾기 ----------
+  function safeSrc(src) {
+    if (typeof src !== 'string' || src.length > 8192) return null;
+    try {
+      const u = new URL(src, location.href);
+      if (['http:', 'https:', 'blob:', 'file:'].includes(u.protocol)) return u.href;
+      if (u.protocol === 'data:' && /^data:image\/(png|jpe?g|gif|webp|avif|bmp)[;,]/i.test(src)) return src;
+    } catch (e) {}
+    return null;
+  }
+
+  function findImageAt(x, y) {
+    let els;
+    try { els = document.elementsFromPoint(x, y); } catch (e) { return null; }
+    for (const el of els) {
+      if (state && el === state.host) return null;
+      if (el.tagName === 'IMG') {
+        const src = safeSrc(el.currentSrc || el.src);
+        if (src) return { src, rect: el.getBoundingClientRect() };
+      }
+      let bg = '';
+      try { bg = getComputedStyle(el).backgroundImage; } catch (e) {}
+      if (bg && bg !== 'none') {
+        const m = bg.match(/url\(\s*["']?([^"')]+)["']?\s*\)/);
+        const src = m && safeSrc(m[1]);
+        if (src) return { src, rect: el.getBoundingClientRect() };
+      }
+    }
+    return null;
+  }
+
+  // 트위터 이미지는 원본 화질 주소로
+  function bestUrl(src) {
+    try {
+      const u = new URL(src);
+      if (u.hostname === 'pbs.twimg.com' && u.pathname.startsWith('/media/')) {
+        u.searchParams.set('name', 'orig');
+        return u.href;
+      }
+    } catch (e) {}
+    return src;
+  }
+
+  // ---------- 확대 / 원래대로 ----------
+  function zoomIn(hit, cx, cy) {
+    const r = hit.rect;
+
+    // 페이지와 분리된 상자(Shadow DOM)
+    const host = document.createElement('div');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
+    const root = host.attachShadow({ mode: 'closed' });
+
+    const style = document.createElement('style');
+    style.textContent = `
+      .layer{position:fixed;inset:0;background:rgba(0,0,0,0);cursor:grab;overflow:hidden;
+             user-select:none;-webkit-user-select:none;transition:background .2s;touch-action:none}
+      .layer.dragging{cursor:grabbing}
+      img{position:absolute;max-width:none;max-height:none;object-fit:contain;
+          transform-origin:0 0;transition:transform .2s ease;pointer-events:none}
+    `;
+    const layer = document.createElement('div');
+    layer.className = 'layer';
+
+    const img = document.createElement('img');
+    img.draggable = false;
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer-when-downgrade';
+    img.style.left = r.left + 'px';
+    img.style.top = r.top + 'px';
+    img.style.width = r.width + 'px';
+    img.style.height = r.height + 'px';
+    img.src = hit.src; // 우선 지금 보이는 이미지로 바로 띄우고
+
+    layer.appendChild(img);
+    root.append(style, layer);
+    document.documentElement.appendChild(host);
+
+    // 원본 화질이 다 불러와지면 바꿔치기 (실패하면 그냥 지금 이미지 유지)
+    const full = bestUrl(hit.src);
+    if (full !== hit.src) {
+      const pre = new Image();
+      pre.onload = () => { if (state && state.img === img) img.src = full; };
+      pre.src = full;
+    }
+
+    state = { host, layer, img, r, scale: 1, tx: 0, ty: 0, drag: null };
+
+    requestAnimationFrame(() => {
+      if (!state || state.layer !== layer) return;
+      layer.style.background = 'rgba(10,10,14,0.92)';
+      zoomAt(FIRST_ZOOM, cx, cy, true);
+    });
+
+    layer.addEventListener('mousedown', onDown);
+    layer.addEventListener('dblclick', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      zoomOut();
+    });
+    layer.addEventListener('wheel', onWheel, { passive: false });
+    layer.addEventListener('contextmenu', (e) => e.stopPropagation());
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('blur', onUp, true);
+  }
+
+  // 화면의 (cx, cy) 지점을 고정한 채로 배율 바꾸기
+  function zoomAt(newScale, cx, cy, animate) {
+    const s = state;
+    if (!s || !isFinite(newScale)) return;
+    newScale = Math.max(1, Math.min(MAX, newScale));
+    const px = (cx - s.r.left - s.tx) / s.scale;
+    const py = (cy - s.r.top - s.ty) / s.scale;
+    s.scale = newScale;
+    s.tx = cx - s.r.left - px * newScale;
+    s.ty = cy - s.r.top - py * newScale;
+    if (newScale === 1) { s.tx = 0; s.ty = 0; }
+    apply(animate);
+  }
+
+  function apply(animate) {
+    const s = state;
+    if (!s) return;
+    s.img.style.transition = animate ? 'transform .2s ease' : 'none';
+    s.img.style.transform = `translate(${s.tx}px, ${s.ty}px) scale(${s.scale})`;
+  }
+
+  function zoomOut() {
+    if (!state) return;
+    const s = state;
+    s.scale = 1; s.tx = 0; s.ty = 0;
+    apply(true);
+    s.layer.style.background = 'rgba(0,0,0,0)';
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('mouseup', onUp, true);
+    window.removeEventListener('blur', onUp, true);
+    state = null;
+    setTimeout(() => s.host.remove(), 200);
+  }
+
+  // ---------- 끌어서 이동 ----------
+  function onDown(e) {
+    if (e.button !== 0 || !state) return;
+    e.preventDefault();
+    state.drag = { x: e.clientX, y: e.clientY, tx: state.tx, ty: state.ty };
+    state.layer.classList.add('dragging');
+  }
+  function onMove(e) {
+    if (!state || !state.drag) return;
+    state.tx = state.drag.tx + (e.clientX - state.drag.x);
+    state.ty = state.drag.ty + (e.clientY - state.drag.y);
+    apply(false);
+  }
+  function onUp() {
+    if (!state || !state.drag) return;
+    state.drag = null;
+    state.layer.classList.remove('dragging');
+  }
+
+  // ---------- 휠: 확대·축소 ----------
+  let lastX = innerWidth / 2, lastY = innerHeight / 2;
+  document.addEventListener('mousemove', (e) => { lastX = e.clientX; lastY = e.clientY; }, { capture: true, passive: true });
+  function onWheel(e) {
+    e.preventDefault(); e.stopPropagation();
+    if (!state) return;
+    const f = e.deltaY < 0 ? STEP : 1 / STEP;
+    zoomAt(state.scale * f, e.clientX, e.clientY, false);
+  }
+
+  // ---------- 사이트별 규칙 ----------
+  // X·Bluesky·Tumblr는 사진 보기 화면(뷰어)에서만 작동
+  const HOST = location.hostname;
+  const IS_X = /(^|\.)(x|twitter)\.com$/.test(HOST);
+  const VIEWER_ONLY = IS_X || /(^|\.)(bsky\.app|tumblr\.com)$/.test(HOST);
+
+  function inViewer(target) {
+    if (IS_X && /\/photo\/\d+/.test(location.pathname)) return true;
+    return !!(target && target.closest && target.closest('[aria-modal="true"]'));
+  }
+  function onViewerImage(e) {
+    if (!VIEWER_ONLY || state || !e.isTrusted) return false;
+    if (!inViewer(e.target)) return false;
+    return !!findImageAt(e.clientX, e.clientY);
+  }
+
+  // Bluesky·Tumblr는 뷰어에서 이미지를 한 번만 눌러도 뷰어가 닫혀서 더블클릭이 안 됨
+  // → 뷰어 안 이미지 위에서는 한 번 클릭으로 닫히지 않게 막음
+  //   (바깥 클릭, X 버튼, ESC로는 평소처럼 닫힘)
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    document.addEventListener(type, (e) => {
+      if (e.button !== 0) return;
+      try { if (onViewerImage(e)) e.stopPropagation(); } catch (err) {}
+    }, true);
+  }
+
+  // ---------- 더블클릭 ----------
+  document.addEventListener('dblclick', (e) => {
+    try {
+      if (state || !e.isTrusted || e.button !== 0) return;
+      if (VIEWER_ONLY && !inViewer(e.target)) return;
+      if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      const hit = findImageAt(e.clientX, e.clientY);
+      if (!hit || hit.rect.width < MIN_SIZE || hit.rect.height < MIN_SIZE) return;
+      e.preventDefault(); e.stopPropagation();
+      try { window.getSelection().removeAllRanges(); } catch (err) {}
+      zoomIn(hit, e.clientX, e.clientY);
+    } catch (err) {
+      console.warn('[더블클릭 이미지 확대] 오류:', err);
+      try { zoomOut(); } catch (e2) {}
+    }
+  }, true);
+
+  // ---------- 키보드 ----------
+  // 확대 중: ↑/↓ 확대·축소, ESC 원래대로, 나머지(←/→ 등)는 뒤 화면으로 안 보냄
+  // 단, Ctrl/⌘ 조합(새로고침·탭 닫기 등 브라우저 단축키)은 막지 않음
+  document.addEventListener('keydown', (e) => {
+    if (!state) return;
+    if (e.ctrlKey || e.metaKey) return;
+    e.stopPropagation(); e.preventDefault();
+    if (e.key === 'Escape') zoomOut();
+    else if (e.key === 'ArrowUp') zoomAt(state.scale * STEP, lastX, lastY, true);
+    else if (e.key === 'ArrowDown') zoomAt(state.scale / STEP, lastX, lastY, true);
+  }, true);
+
+  // 페이지 이동(뒤로가기 등)할 때 확대 화면이 남지 않게
+  window.addEventListener('pagehide', () => { if (state) { state.host.remove(); state = null; } });
+  window.addEventListener('popstate', () => zoomOut());
+})();

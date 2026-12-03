@@ -1,0 +1,44 @@
+name: 🐞 버그 제보 / Bug report
+description: 잘 안 되는 곳을 알려 주세요. / Tell us what isn't working.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제보해 주셔서 고마워요! 아래 칸을 채워 주시면 빨리 고칠 수 있어요.
+        Thanks for the report! Filling in the boxes below helps a lot.
+  - type: input
+    id: site
+    attributes:
+      label: 사이트 주소 / Site URL
+      description: 문제가 생긴 페이지 주소 (개인 정보가 있으면 지워 주세요) / Page where it happened (remove anything private)
+      placeholder: https://x.com/...
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 무슨 일이 있었나요? / What happened?
+      description: 무엇을 했고, 어떻게 될 줄 알았는데, 실제로는 어땠는지 / What you did, what you expected, what happened instead
+      placeholder: |
+        1. 사진 보기 화면에서 이미지를 더블클릭
+        2. 확대될 줄 알았는데 화면이 닫힘
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 확장 프로그램 버전 / Extension version
+      description: chrome://extensions 에서 확인 / Check at chrome://extensions
+      placeholder: "1.0.0"
+  - type: input
+    id: browser
+    attributes:
+      label: 브라우저와 버전 / Browser & version
+      description: chrome://version 첫 줄 / First line of chrome://version
+      placeholder: "Chrome 143 / Windows 11"
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: 스크린샷이나 화면 녹화 (선택) / Screenshot or recording (optional)
+      description: 여기에 파일을 끌어다 놓으면 올라가요. / Drag files here to attach.

@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "双击图片放大"
+  },
+  "extShortName": {
+    "message": "双击放大"
+  },
+  "extDesc": {
+    "message": "双击图片即可原地放大。拖动可移动，用滚轮或↑↓调整倍率。"
+  }
+}

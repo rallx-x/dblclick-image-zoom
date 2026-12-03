@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Double-Click Image Zoom"
+  },
+  "extShortName": {
+    "message": "DblClick Zoom"
+  },
+  "extDesc": {
+    "message": "Double-click any image to zoom in place. Drag to pan, use the wheel or ↑↓ to change zoom."
+  }
+}
