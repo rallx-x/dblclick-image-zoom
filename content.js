@@ -1,4 +1,4 @@
-// 더블클릭 이미지 확대 v1.0.0
+// 더블클릭 이미지 확대 v1.0.1
 // - 이미지 더블클릭 → 누른 부분을 중심으로 그 자리에서 확대
 //   (X·Bluesky·Tumblr는 사진 보기 화면에서만)
 // - 다시 더블클릭 / ESC → 원래대로
@@ -81,6 +81,11 @@
       .layer{position:fixed;inset:0;background:rgba(0,0,0,0);cursor:grab;overflow:hidden;
              user-select:none;-webkit-user-select:none;transition:background .2s;touch-action:none}
       .layer.dragging{cursor:grabbing}
+      .nav{position:absolute;top:50%;width:44px;height:44px;margin-top:-22px;border-radius:50%;border:0;
+           background:rgba(15,20,25,.75);color:#fff;cursor:pointer;display:grid;place-items:center;padding:0}
+      .nav:hover{background:rgba(39,44,48,.9)}
+      .nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+      .nav.prev{left:16px}.nav.next{right:16px}
       img{position:absolute;max-width:none;max-height:none;object-fit:contain;
           transform-origin:0 0;transition:transform .2s ease;pointer-events:none}
     `;
@@ -98,6 +103,21 @@
     img.src = hit.src; // 우선 지금 보이는 이미지로 바로 띄우고
 
     layer.appendChild(img);
+    // 사진 보기 화면(X·Bluesky·Tumblr)에서는 이전·다음 버튼을 따로 둬서 마우스로도 넘길 수 있게
+    if (VIEWER_ONLY) {
+      for (const [cls, d, dir] of [['prev', 'M15 5l-7 7 7 7', -1], ['next', 'M9 5l7 7-7 7', 1]]) {
+        const b = document.createElement('button');
+        b.className = 'nav ' + cls;
+        b.setAttribute('aria-label', dir < 0 ? 'Previous' : 'Next');
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', d);
+        svg.appendChild(path); b.appendChild(svg);
+        b.addEventListener('mousedown', e => e.stopPropagation());
+        b.addEventListener('dblclick', e => e.stopPropagation());
+        b.addEventListener('click', e => { e.stopPropagation(); if (e.isTrusted) goNext(dir); });
+        layer.appendChild(b);
+      }
+    }
     root.append(style, layer);
     document.documentElement.appendChild(host);
 
@@ -148,6 +168,23 @@
     if (!s) return;
     s.img.style.transition = animate ? 'transform .2s ease' : 'none';
     s.img.style.transform = `translate(${s.tx}px, ${s.ty}px) scale(${s.scale})`;
+  }
+
+  // 확대를 닫고, 사이트의 이전·다음 버튼을 눌러 줌 (못 찾으면 방향키를 보냄)
+  function goNext(dir) {
+    zoomOut();
+    setTimeout(() => {
+      const re = dir < 0 ? /prev|이전|前|上一/i : /next|다음|次|下一/i;
+      const scope = document.querySelector('[aria-modal="true"]') || document;
+      const btn = [...scope.querySelectorAll('button, [role="button"], a')].find(el => re.test(el.getAttribute('aria-label') || '') && el.offsetParent !== null);
+      if (btn) btn.click();
+      else {
+        const key = dir < 0 ? 'ArrowLeft' : 'ArrowRight';
+        const opt = {key, code: key, keyCode: dir < 0 ? 37 : 39, which: dir < 0 ? 37 : 39, bubbles: true, cancelable: true};
+        (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', opt));
+        (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keyup', opt));
+      }
+    }, 230);
   }
 
   function zoomOut() {
