@@ -45,7 +45,7 @@
       if (el.tagName === 'VIDEO' && el.videoWidth > 0) return { video: el, rect: videoBox(el) };
       if (el.tagName === 'IMG') {
         const src = safeSrc(el.currentSrc || el.src);
-        if (src) return { src, rect: el.getBoundingClientRect() };
+        if (src) return { src, rect: el.getBoundingClientRect(), el };
       }
       let bg = '';
       try { bg = getComputedStyle(el).backgroundImage; } catch (e) {}
@@ -164,7 +164,23 @@
       pre.src = full;
     }
 
-    state = { host, layer, img, r, scale: 1, tx: 0, ty: 0, drag: null, video: v, stop: () => cancelAnimationFrame(raf) };
+    // 구글 이미지 검색처럼 작은 미리보기를 먼저 보여 주고 나중에 원본으로 바꾸는 곳:
+    // 원래 그림이 원본으로 바뀌면 확대 화면도 따라서 원본으로 바꿈
+    let mo = null;
+    if (!v && hit.el) {
+      const follow = () => {
+        const ns = safeSrc(hit.el.complete && hit.el.currentSrc ? hit.el.currentSrc : hit.el.src);
+        if (!ns || ns === img.src || !/^https?:/.test(ns)) return;
+        const pre = new Image();
+        pre.onload = () => { if (state && state.img === img && pre.naturalWidth >= (img.naturalWidth || 0)) img.src = ns; };
+        pre.src = ns;
+      };
+      mo = new MutationObserver(follow);
+      mo.observe(hit.el, {attributes: true, attributeFilter: ['src', 'srcset']});
+      hit.el.addEventListener('load', follow);
+      mo.off = () => hit.el.removeEventListener('load', follow);
+    }
+    state = { host, layer, img, r, scale: 1, tx: 0, ty: 0, drag: null, video: v, stop: () => { cancelAnimationFrame(raf); if (mo) { mo.disconnect(); mo.off(); } } };
 
     requestAnimationFrame(() => {
       if (!state || state.layer !== layer) return;
