@@ -1,4 +1,5 @@
 // 더블클릭 이미지 확대 v1.0.1
+// - 영상·움짤도 더블클릭하면 확대 (재생·소리는 원래 영상 그대로, Space로 멈춤·재생)
 // - 이미지 더블클릭 → 누른 부분을 중심으로 그 자리에서 확대
 //   (X·Bluesky·Tumblr는 사진 보기 화면에서만)
 // - 다시 더블클릭 / ESC → 원래대로
@@ -40,6 +41,8 @@
     try { els = document.elementsFromPoint(x, y); } catch (e) { return null; }
     for (const el of els) {
       if (state && el === state.host) return null;
+      // 영상·움짤(X의 GIF는 사실 영상이에요)
+      if (el.tagName === 'VIDEO' && el.videoWidth > 0) return { video: el, rect: videoBox(el) };
       if (el.tagName === 'IMG') {
         const src = safeSrc(el.currentSrc || el.src);
         if (src) return { src, rect: el.getBoundingClientRect() };
@@ -53,6 +56,17 @@
       }
     }
     return null;
+  }
+
+  // 영상 칸 안에서 실제 화면이 그려지는 자리 (위아래·양옆 검은 여백 빼고)
+  function videoBox(v) {
+    const r = v.getBoundingClientRect(), fit = getComputedStyle(v).objectFit;
+    const va = v.videoWidth / v.videoHeight, ra = r.width / r.height;
+    if (fit === 'fill' || !isFinite(va) || !isFinite(ra)) return r;
+    const cover = fit === 'cover';
+    let w = r.width, h = r.height;
+    if ((va > ra) !== cover) h = w / va; else w = h * va;
+    return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, width: w, height: h };
   }
 
   // 트위터 이미지는 원본 화질 주소로
@@ -86,21 +100,28 @@
       .nav:hover{background:rgba(39,44,48,.9)}
       .nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
       .nav.prev{left:16px}.nav.next{right:16px}
-      img{position:absolute;max-width:none;max-height:none;object-fit:contain;
-          transform-origin:0 0;transition:transform .2s ease;pointer-events:none}
+      img,canvas.media{position:absolute;max-width:none;max-height:none;object-fit:contain;
+          transform-origin:0 0;transition:transform .2s ease;-webkit-user-drag:none}
+      .open{position:absolute;top:14px;right:14px;height:36px;padding:0 14px;border-radius:18px;border:0;background:rgba(15,20,25,.75);color:#fff;font:600 13px/36px system-ui,sans-serif;cursor:pointer}
+      .open:hover{background:rgba(39,44,48,.9)}
     `;
     const layer = document.createElement('div');
     layer.className = 'layer';
 
-    const img = document.createElement('img');
-    img.draggable = false;
-    img.alt = '';
-    img.referrerPolicy = 'no-referrer-when-downgrade';
+    // 이미지는 <img>로, 영상·움짤은 원래 영상을 그대로 비춰 그리는 <canvas>로
+    const v = hit.video || null;
+    const img = document.createElement(v ? 'canvas' : 'img');
+    if (v) { img.width = v.videoWidth; img.height = v.videoHeight; img.className = 'media'; }
+    else {
+      img.draggable = false;
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer-when-downgrade';
+      img.src = hit.src; // 우선 지금 보이는 이미지로 바로 띄우고
+    }
     img.style.left = r.left + 'px';
     img.style.top = r.top + 'px';
     img.style.width = r.width + 'px';
     img.style.height = r.height + 'px';
-    img.src = hit.src; // 우선 지금 보이는 이미지로 바로 띄우고
 
     layer.appendChild(img);
     // 사진 보기 화면(X·Bluesky·Tumblr)에서는 이전·다음 버튼을 따로 둬서 마우스로도 넘길 수 있게
@@ -121,15 +142,29 @@
     root.append(style, layer);
     document.documentElement.appendChild(host);
 
+    // 영상: 원래 영상이 계속 재생되고, 그 화면을 매 프레임 따라 그림 (소리·재생은 원래 영상 그대로)
+    let raf = 0;
+    if (v) {
+      const ctx = img.getContext('2d');
+      const draw = () => {
+        if (!state || state.img !== img) return;
+        try {
+          if (img.width !== v.videoWidth && v.videoWidth) { img.width = v.videoWidth; img.height = v.videoHeight; }
+          ctx.drawImage(v, 0, 0, img.width, img.height);
+        } catch (e) {}
+        raf = requestAnimationFrame(draw);
+      };
+      raf = requestAnimationFrame(draw);
+    }
     // 원본 화질이 다 불러와지면 바꿔치기 (실패하면 그냥 지금 이미지 유지)
-    const full = bestUrl(hit.src);
-    if (full !== hit.src) {
+    const full = v ? null : bestUrl(hit.src);
+    if (full && full !== hit.src) {
       const pre = new Image();
       pre.onload = () => { if (state && state.img === img) img.src = full; };
       pre.src = full;
     }
 
-    state = { host, layer, img, r, scale: 1, tx: 0, ty: 0, drag: null };
+    state = { host, layer, img, r, scale: 1, tx: 0, ty: 0, drag: null, video: v, stop: () => cancelAnimationFrame(raf) };
 
     requestAnimationFrame(() => {
       if (!state || state.layer !== layer) return;
@@ -143,7 +178,20 @@
       zoomOut();
     });
     layer.addEventListener('wheel', onWheel, { passive: false });
+    // 오른쪽 클릭: 브라우저 기본 메뉴(이미지 저장·복사)를 그대로 씀 → 원본 화질로 저장·복사됨
     layer.addEventListener('contextmenu', (e) => e.stopPropagation());
+    // 원본을 새 탭에서 열기
+    const openBtn = document.createElement('button');
+    openBtn.className = 'open'; openBtn.textContent = '↗ 원본';
+    openBtn.title = 'Open original image in a new tab';
+    openBtn.addEventListener('mousedown', e => e.stopPropagation());
+    openBtn.addEventListener('dblclick', e => e.stopPropagation());
+    openBtn.addEventListener('click', e => {
+      e.stopPropagation(); if (!e.isTrusted) return;
+      const u = safeSrc(v ? (v.currentSrc || v.src) : img.src);
+      if (u && /^https?:/.test(u)) { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.click(); }
+    });
+    if (!v || /^https?:/.test(v.currentSrc || v.src || '')) layer.appendChild(openBtn);
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);
     window.addEventListener('blur', onUp, true);
@@ -197,6 +245,7 @@
     window.removeEventListener('mouseup', onUp, true);
     window.removeEventListener('blur', onUp, true);
     state = null;
+    if (s.stop) s.stop();
     setTimeout(() => s.host.remove(), 200);
   }
 
@@ -259,9 +308,10 @@
   document.addEventListener('dblclick', (e) => {
     try {
       if (state || !e.isTrusted || e.button !== 0) return;
-      if (VIEWER_ONLY && !inViewer(e.target)) return;
       if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
       const hit = findImageAt(e.clientX, e.clientY);
+      // 사진은 사진 보기 화면에서만, 영상·움짤은 타임라인에서도 바로
+      if (VIEWER_ONLY && !inViewer(e.target) && !(hit && hit.video)) return;
       if (!hit || hit.rect.width < MIN_SIZE || hit.rect.height < MIN_SIZE) return;
       e.preventDefault(); e.stopPropagation();
       try { window.getSelection().removeAllRanges(); } catch (err) {}
@@ -280,6 +330,7 @@
     if (e.ctrlKey || e.metaKey) return;
     e.stopPropagation(); e.preventDefault();
     if (e.key === 'Escape') zoomOut();
+    else if (e.key === ' ' && state.video) { const v = state.video; if (v.paused) v.play().catch(() => {}); else v.pause(); }
     else if (e.key === 'ArrowUp') zoomAt(state.scale * STEP, lastX, lastY, true);
     else if (e.key === 'ArrowDown') zoomAt(state.scale / STEP, lastX, lastY, true);
   }, true);
