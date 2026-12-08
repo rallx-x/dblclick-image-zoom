@@ -1,4 +1,4 @@
-// 더블클릭 이미지 확대 v1.0.1
+// 더블클릭 이미지 확대 v1.0.2
 // - 영상·움짤도 더블클릭하면 확대 (재생·소리는 원래 영상 그대로, Space로 멈춤·재생)
 // - 이미지 더블클릭 → 누른 부분을 중심으로 그 자리에서 확대
 //   (X·Bluesky·Tumblr는 사진 보기 화면에서만)
@@ -39,6 +39,15 @@
   function findImageAt(x, y) {
     let els;
     try { els = document.elementsFromPoint(x, y); } catch (e) { return null; }
+    // X의 움짤(GIF)처럼 영상이 '눌리지 않게' 막혀 있으면 위 목록에 안 나와요 → 자리로 직접 찾기
+    const under = [...document.querySelectorAll('video')].find(v => {
+      if (v.videoWidth <= 0) return false;
+      const r = v.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom && getComputedStyle(v).visibility !== 'hidden';
+    });
+    if (under && !els.some(el => el.tagName === 'IMG' && els.indexOf(el) < els.indexOf(under))) {
+      if (!els.includes(under)) return { video: under, rect: videoBox(under) };
+    }
     for (const el of els) {
       if (state && el === state.host) return null;
       // 영상·움짤(X의 GIF는 사실 영상이에요)
@@ -301,7 +310,7 @@
   const VIEWER_ONLY = IS_X || /(^|\.)(bsky\.app|tumblr\.com)$/.test(HOST);
 
   function inViewer(target) {
-    if (IS_X && /\/photo\/\d+/.test(location.pathname)) return true;
+    if (IS_X && /\/(photo|video)\/\d+/.test(location.pathname)) return true;
     return !!(target && target.closest && target.closest('[aria-modal="true"]'));
   }
   function onViewerImage(e) {

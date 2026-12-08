@@ -30,7 +30,7 @@ body:
     attributes:
       label: 확장 프로그램 버전 / Extension version
       description: chrome://extensions 에서 확인 / Check at chrome://extensions
-      placeholder: "1.0.1"
+      placeholder: "1.0.2"
   - type: input
     id: browser
     attributes:
